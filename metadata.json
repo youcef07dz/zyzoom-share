@@ -1,0 +1,6 @@
+{
+  "name": "Zyzoom Share",
+  "description": "Lightweight offline file transfer with Wi-Fi Direct, Local Wi-Fi, Hotspot, Bluetooth fallback, HTTP Host, QR pairing, and APK/Split-APK/OBB support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

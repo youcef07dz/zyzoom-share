@@ -1,0 +1,239 @@
+name: Android Multi-ABI Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Release tag (for example v1.0.0)"
+        required: true
+        type: string
+        default: "v1.0.0"
+      release_name:
+        description: "GitHub release title (leave blank for Zyzoom Share <tag>)"
+        required: false
+        type: string
+        default: ""
+      version_code:
+        description: "Android versionCode (integer, must increase for updates)"
+        required: true
+        type: string
+        default: "1"
+      build_variant:
+        description: "Build variant to release"
+        required: true
+        type: choice
+        options:
+          - release
+          - debug
+        default: "release"
+      prerelease:
+        description: "Mark GitHub release as a pre-release"
+        required: false
+        type: boolean
+        default: false
+      generate_temp_keystore_if_missing:
+        description: "For testing only: generate a temporary signing key if release secrets are not configured"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build APKs (All ABIs), AAB & Publish Release
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-cache
+      VERSION_TAG: ${{ inputs.version_tag }}
+      RELEASE_NAME_INPUT: ${{ inputs.release_name }}
+      VERSION_CODE_INPUT: ${{ inputs.version_code }}
+      BUILD_VARIANT: ${{ inputs.build_variant }}
+      IS_PRERELEASE: ${{ inputs.prerelease }}
+      ALLOW_TEMP_KEYSTORE: ${{ inputs.generate_temp_keystore_if_missing }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release inputs
+        id: meta
+        run: |
+          if ! echo "$VERSION_TAG" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Invalid version_tag '$VERSION_TAG'. Use semver like v1.0.0."
+            exit 1
+          fi
+          if ! echo "$VERSION_CODE_INPUT" | grep -Eq '^[1-9][0-9]*$'; then
+            echo "::error::Invalid version_code '$VERSION_CODE_INPUT'. Must be a positive integer."
+            exit 1
+          fi
+          VERSION_NAME="${VERSION_TAG#v}"
+          if [ -n "$RELEASE_NAME_INPUT" ]; then
+            FINAL_TITLE="$RELEASE_NAME_INPUT"
+          else
+            FINAL_TITLE="Zyzoom Share $VERSION_TAG"
+          fi
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "release_title=$FINAL_TITLE" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .gradle-cache
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Ensure gradlew is executable
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          fi
+
+      - name: Prepare signing keystore (release variant)
+        if: env.BUILD_VARIANT == 'release'
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${{ runner.temp }}/my-upload-key.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "signing_mode=secret" >> "$GITHUB_OUTPUT"
+          elif [ "$ALLOW_TEMP_KEYSTORE" = "true" ]; then
+            echo "::warning::Signing secrets missing — generating a temporary CI keystore because generate_temp_keystore_if_missing=true."
+            TEMP_PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 365 \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=Zyzoom Share CI, O=Zyzoom, C=US"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Missing GitHub secrets: KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD. Add them in Repository Settings -> Secrets and variables -> Actions, or re-run with generate_temp_keystore_if_missing=true for a test build."
+            exit 1
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build multi-architecture Release APKs & AAB
+        if: env.BUILD_VARIANT == 'release'
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          ./gradlew :app:assembleRelease :app:bundleRelease \
+            -PenableAbiSplits=true \
+            --no-daemon
+
+      - name: Build multi-architecture Debug APKs
+        if: env.BUILD_VARIANT == 'debug'
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          ./gradlew :app:assembleDebug \
+            -PenableAbiSplits=true \
+            --no-daemon
+
+      - name: Collect artifacts and generate SHA-256 checksums
+        id: collect
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          OUT_DIR="${{ github.workspace }}/release-assets"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          APK_DIR="app/build/outputs/apk/${BUILD_VARIANT}"
+          AAB_DIR="app/build/outputs/bundle/${BUILD_VARIANT}"
+
+          for apk in "$APK_DIR"/*.apk; do
+            [ -f "$apk" ] || continue
+            base="$(basename "$apk")"
+            # Rename clearly with app name and version
+            abi_tag="$(echo "$base" | sed -E "s/^app-(.*)-${BUILD_VARIANT}(\.apk)$/\1/")"
+            if [ "$abi_tag" = "$base" ]; then
+              abi_tag="universal"
+            fi
+            cp "$apk" "$OUT_DIR/ZyzoomShare-${VERSION_NAME}-${abi_tag}-${BUILD_VARIANT}.apk"
+          done
+
+          if [ "$BUILD_VARIANT" = "release" ] && [ -d "$AAB_DIR" ]; then
+            for aab in "$AAB_DIR"/*.aab; do
+              [ -f "$aab" ] || continue
+              cp "$aab" "$OUT_DIR/ZyzoomShare-${VERSION_NAME}-release.aab"
+            done
+          fi
+
+          if [ -z "$(ls -A "$OUT_DIR")" ]; then
+            echo "::error::No APK or AAB artifacts were found to release."
+            exit 1
+          fi
+
+          (cd "$OUT_DIR" && sha256sum *.apk *.aab 2>/dev/null || sha256sum *.apk) > "$OUT_DIR/SHA256SUMS.txt"
+          ls -lh "$OUT_DIR"
+
+          if [ "$BUILD_VARIANT" = "release" ] && [ "${{ steps.signing.outputs.signing_mode }}" = "temporary" ]; then
+            echo "signing_note=Signed with a temporary CI keystore (for testing only; do not upload to Google Play)." >> "$GITHUB_OUTPUT"
+          elif [ "$BUILD_VARIANT" = "release" ]; then
+            echo "signing_note=Signed with repository release upload keystore." >> "$GITHUB_OUTPUT"
+          else
+            echo "signing_note=Signed with debug keystore." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zyzoom-share-${{ steps.meta.outputs.version_name }}-${{ inputs.build_variant }}
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Create GitHub Release and attach APKs/AAB
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version_tag }}
+          name: ${{ steps.meta.outputs.release_title }}
+          prerelease: ${{ inputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            ## Zyzoom Share ${{ inputs.version_tag }}
+
+            Offline-first Android file transfer built with Kotlin & Jetpack Compose.
+
+            ### Included Android Architectures
+            - `arm64-v8a` (modern 64-bit phones & tablets)
+            - `armeabi-v7a` (older 32-bit Android devices)
+            - `x86_64` (64-bit emulators / ChromeOS)
+            - `x86` (32-bit emulators)
+            - `universal` (works on all Android devices)
+            ${{ inputs.build_variant == 'release' && '- `release.aab` (Google Play App Bundle)' || '' }}
+
+            **Signing:** ${{ steps.collect.outputs.signing_note }}
+            Verify integrity using `SHA256SUMS.txt`.
+          files: release-assets/*

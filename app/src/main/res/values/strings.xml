@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Zyzoom Share</string>
+    <string name="brand_tagline">Offline • Fast • Zero ads</string>
+    <string name="home_send_title">SEND</string>
+    <string name="home_send_subtitle">Files, folders &amp; apps</string>
+    <string name="home_receive_title">RECEIVE</string>
+    <string name="home_receive_subtitle">QR or pairing code</string>
+    <string name="home_http_host_title">HTTP HOST</string>
+    <string name="home_http_host_subtitle">Browser transfer server</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="stop_server">Stop Server</string>
+    <string name="start_server">Start Server</string>
+    <string name="accept">Accept</string>
+    <string name="reject">Reject</string>
+    <string name="manual_pairing">Manual Pairing</string>
+    <string name="scan_qr">Scan QR</string>
+    <string name="connect">Connect</string>
+    <string name="browse_files">Select Files</string>
+    <string name="no_devices_found">No nearby devices yet. Scan a QR code or enter pairing details manually.</string>
+    <string name="http_host_warning">Server stays active only while this session is open.</string>
+    <string name="bluetooth_slow_notice">Bluetooth transfer is slower than Wi-Fi. Keep devices close together.</string>
+</resources>
