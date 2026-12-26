@@ -19,14 +19,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +63,8 @@ import com.example.ui.theme.ZyzoomBlue
 import com.example.ui.theme.ZyzoomBlueDeep
 import com.example.ui.theme.ZyzoomEmerald
 import com.example.ui.theme.ZyzoomEmeraldDeep
+import com.example.ui.theme.ZyzoomTeal
+import com.example.ui.theme.ZyzoomTealDeep
 
 /**
  * Main Zyzoom Share home screen.
@@ -69,8 +76,10 @@ fun HomeScreen(
     deviceName: String,
     capabilities: DeviceCapabilities,
     onSendClick: () -> Unit,
+    onSendApkClick: () -> Unit,
     onReceiveClick: () -> Unit,
     onHttpHostClick: () -> Unit,
+    onShareAppClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val glowPrimary = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -138,65 +147,105 @@ fun HomeScreen(
                             )
                         }
                     }
-                    ConnectionCapabilityPill(method = capabilities.recommendedMethod)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ConnectionCapabilityPill(method = capabilities.recommendedMethod)
+                        IconButton(
+                            onClick = onShareAppClick,
+                            modifier = Modifier.testTag("home_share_app_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = stringResource(R.string.send_this_app),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                 }
             }
 
-            // Strictly THREE primary hero action buttons
+            // Primary hero action buttons (SEND, SEND APK, RECEIVE, HTTP HOST)
             if (isWide) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        .padding(vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    PrimaryActionButton(
-                        title = stringResource(R.string.home_send_title),
-                        subtitle = stringResource(R.string.home_send_subtitle),
-                        icon = Icons.Rounded.ArrowUpward,
-                        startColor = ZyzoomBlue,
-                        endColor = ZyzoomBlueDeep,
-                        onClick = onSendClick,
-                        testTag = "home_send_button",
-                        isVerticalCard = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(240.dp),
-                    )
-                    PrimaryActionButton(
-                        title = stringResource(R.string.home_receive_title),
-                        subtitle = stringResource(R.string.home_receive_subtitle),
-                        icon = Icons.Rounded.ArrowDownward,
-                        startColor = ZyzoomEmerald,
-                        endColor = ZyzoomEmeraldDeep,
-                        onClick = onReceiveClick,
-                        testTag = "home_receive_button",
-                        isVerticalCard = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(240.dp),
-                    )
-                    PrimaryActionButton(
-                        title = stringResource(R.string.home_http_host_title),
-                        subtitle = stringResource(R.string.home_http_host_subtitle),
-                        icon = Icons.Rounded.Language,
-                        startColor = ZyzoomAmber,
-                        endColor = ZyzoomAmberDeep,
-                        onClick = onHttpHostClick,
-                        testTag = "home_http_host_button",
-                        isVerticalCard = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(240.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        PrimaryActionButton(
+                            title = stringResource(R.string.home_send_title),
+                            subtitle = stringResource(R.string.home_send_subtitle),
+                            icon = Icons.Rounded.ArrowUpward,
+                            startColor = ZyzoomBlue,
+                            endColor = ZyzoomBlueDeep,
+                            onClick = onSendClick,
+                            testTag = "home_send_button",
+                            isVerticalCard = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(180.dp),
+                        )
+                        PrimaryActionButton(
+                            title = stringResource(R.string.home_send_apk_title),
+                            subtitle = stringResource(R.string.home_send_apk_subtitle),
+                            icon = Icons.Rounded.Android,
+                            startColor = ZyzoomTeal,
+                            endColor = ZyzoomTealDeep,
+                            onClick = onSendApkClick,
+                            testTag = "home_send_apk_button",
+                            isVerticalCard = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(180.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        PrimaryActionButton(
+                            title = stringResource(R.string.home_receive_title),
+                            subtitle = stringResource(R.string.home_receive_subtitle),
+                            icon = Icons.Rounded.ArrowDownward,
+                            startColor = ZyzoomEmerald,
+                            endColor = ZyzoomEmeraldDeep,
+                            onClick = onReceiveClick,
+                            testTag = "home_receive_button",
+                            isVerticalCard = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(180.dp),
+                        )
+                        PrimaryActionButton(
+                            title = stringResource(R.string.home_http_host_title),
+                            subtitle = stringResource(R.string.home_http_host_subtitle),
+                            icon = Icons.Rounded.Language,
+                            startColor = ZyzoomAmber,
+                            endColor = ZyzoomAmberDeep,
+                            onClick = onHttpHostClick,
+                            testTag = "home_http_host_button",
+                            isVerticalCard = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(180.dp),
+                        )
+                    }
                 }
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(vertical = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
                 ) {
                     PrimaryActionButton(
                         title = stringResource(R.string.home_send_title),
@@ -209,7 +258,20 @@ fun HomeScreen(
                         isVerticalCard = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(142.dp),
+                            .height(114.dp),
+                    )
+                    PrimaryActionButton(
+                        title = stringResource(R.string.home_send_apk_title),
+                        subtitle = stringResource(R.string.home_send_apk_subtitle),
+                        icon = Icons.Rounded.Android,
+                        startColor = ZyzoomTeal,
+                        endColor = ZyzoomTealDeep,
+                        onClick = onSendApkClick,
+                        testTag = "home_send_apk_button",
+                        isVerticalCard = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(114.dp),
                     )
                     PrimaryActionButton(
                         title = stringResource(R.string.home_receive_title),
@@ -222,7 +284,7 @@ fun HomeScreen(
                         isVerticalCard = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(142.dp),
+                            .height(114.dp),
                     )
                     PrimaryActionButton(
                         title = stringResource(R.string.home_http_host_title),
@@ -235,7 +297,7 @@ fun HomeScreen(
                         isVerticalCard = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(142.dp),
+                            .height(114.dp),
                     )
                 }
             }
@@ -304,7 +366,7 @@ private fun PrimaryActionButton(
                         center = Offset(size.width * 0.92f, size.height * 0.1f),
                     )
                 }
-                .padding(horizontal = 24.dp, vertical = 22.dp),
+                .padding(horizontal = 22.dp, vertical = 16.dp),
         ) {
             if (isVerticalCard) {
                 Column(
@@ -356,7 +418,7 @@ private fun PrimaryActionButton(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(58.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.22f)),
                             contentAlignment = Alignment.Center,
@@ -365,7 +427,7 @@ private fun PrimaryActionButton(
                                 imageVector = icon,
                                 contentDescription = title,
                                 tint = Color.White,
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(30.dp),
                             )
                         }
                         Column {

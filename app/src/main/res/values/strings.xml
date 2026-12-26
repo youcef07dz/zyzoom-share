@@ -7,6 +7,8 @@
     <string name="home_receive_subtitle">QR or pairing code</string>
     <string name="home_http_host_title">HTTP HOST</string>
     <string name="home_http_host_subtitle">Browser transfer server</string>
+    <string name="home_send_apk_title">SEND APK</string>
+    <string name="home_send_apk_subtitle">Apps, splits &amp; OBB</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
     <string name="pause">Pause</string>
@@ -22,4 +24,5 @@
     <string name="no_devices_found">No nearby devices yet. Scan a QR code or enter pairing details manually.</string>
     <string name="http_host_warning">Server stays active only while this session is open.</string>
     <string name="bluetooth_slow_notice">Bluetooth transfer is slower than Wi-Fi. Keep devices close together.</string>
+    <string name="send_this_app">Send this app</string>
 </resources>

@@ -183,6 +183,7 @@ data class ReceivedFileRecord(
 enum class AppScreen {
     HOME,
     SEND,
+    SEND_APK,
     RECEIVE,
     HTTP_HOST,
     TRANSFER,

@@ -22,6 +22,8 @@ val ZyzoomAmberContainer = Color(0xFFFFE4D4)
 val ZyzoomAmberContainerDark = Color(0xFF4F220A)
 
 val ZyzoomCyanAccent = Color(0xFF00C2FF)
+val ZyzoomTeal = Color(0xFF008BA3)
+val ZyzoomTealDeep = Color(0xFF006072)
 
 // Light neutrals
 val LightBackground = Color(0xFFF4F7FC)

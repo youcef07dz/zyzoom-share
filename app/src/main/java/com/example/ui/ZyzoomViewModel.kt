@@ -4,8 +4,11 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.apkmanager.ApkCompanionSuggestion
 import com.example.apkmanager.ApkManager
 import com.example.apkmanager.PackageInstallResultReceiver
+import com.example.apkmanager.SelfApkInfo
+import com.example.apkmanager.SelfAppSharer
 import com.example.bluetooth.BluetoothTransferManager
 import com.example.core.AppPackageBundle
 import com.example.core.AppScreen
@@ -60,6 +63,7 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
     val fileBrowserManager = FileBrowserManager(appContext)
     val obbManager = ObbManager(appContext)
     val apkManager = ApkManager(appContext, obbManager)
+    val selfAppSharer = SelfAppSharer(appContext)
     val wifiDirectManager = WifiDirectManager(appContext)
     val hotspotManager = HotspotManager(appContext)
     val bluetoothManager = BluetoothTransferManager(appContext)
@@ -115,6 +119,21 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
     private val _pendingObbRestoreBundle = MutableStateFlow<ReceivedAppBundle?>(null)
     val pendingObbRestoreBundle: StateFlow<ReceivedAppBundle?> = _pendingObbRestoreBundle.asStateFlow()
 
+    private val _showShareAppSheet = MutableStateFlow(false)
+    val showShareAppSheet: StateFlow<Boolean> = _showShareAppSheet.asStateFlow()
+
+    private val _selfApkInfo = MutableStateFlow<SelfApkInfo?>(null)
+    val selfApkInfo: StateFlow<SelfApkInfo?> = _selfApkInfo.asStateFlow()
+
+    private val _isPreparingSelfApk = MutableStateFlow(false)
+    val isPreparingSelfApk: StateFlow<Boolean> = _isPreparingSelfApk.asStateFlow()
+
+    private val _isHotspotSharingApp = MutableStateFlow(false)
+    val isHotspotSharingApp: StateFlow<Boolean> = _isHotspotSharingApp.asStateFlow()
+
+    private val _companionSuggestions = MutableStateFlow<List<ApkCompanionSuggestion>>(emptyList())
+    val companionSuggestions: StateFlow<List<ApkCompanionSuggestion>> = _companionSuggestions.asStateFlow()
+
     val transferState: StateFlow<TransferSessionState> = transferEngine.sessionState
     val incomingRequest: StateFlow<IncomingTransferRequest?> = transferEngine.incomingRequest
     val wifiDirectState: StateFlow<WifiDirectState> = wifiDirectManager.state
@@ -128,6 +147,19 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
             wifiDirectManager.state.collect { p2p ->
                 if (p2p.peers.isNotEmpty()) {
                     _discoveredDevices.update { current -> mergeDevices(current, p2p.peers) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            hotspotManager.state.collect { hs ->
+                if (hs.isActive && _isHotspotSharingApp.value) {
+                    val info = _selfApkInfo.value ?: return@collect
+                    httpServer.updateSharedItems(listOf(selfAppSharer.toTransferItem(info)))
+                    httpServer.start(
+                        scope = viewModelScope,
+                        port = NetworkUtils.DEFAULT_HTTP_PORT,
+                        onUploaded = { refreshReceivedFiles() },
+                    )
                 }
             }
         }
@@ -148,6 +180,7 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
     fun navigateHome() {
         when (_currentScreen.value) {
             AppScreen.SEND -> stopDiscovery()
+            AppScreen.SEND_APK -> {}
             AppScreen.RECEIVE -> stopReceiveMode()
             AppScreen.HTTP_HOST -> stopHttpHost()
             AppScreen.TRANSFER -> {}
@@ -162,6 +195,69 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
         _currentScreen.value = AppScreen.SEND
         startDiscovery()
         if (_installedApps.value.isEmpty()) loadInstalledApps()
+    }
+
+    fun openSendApk() {
+        refreshCapabilities()
+        _currentScreen.value = AppScreen.SEND_APK
+        if (_installedApps.value.isEmpty()) loadInstalledApps()
+    }
+
+    fun shareSelectedApksViaSystem() {
+        val items = _selectedItems.value.filter {
+            it.packageName != null || it.name.endsWith(".apk", ignoreCase = true) || it.isObbFile
+        }
+        if (items.isEmpty()) {
+            postMessage("Select at least one app first.")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val shareDir = java.io.File(appContext.cacheDir, "transfer_cache").apply { mkdirs() }
+                val uris = ArrayList<Uri>()
+                for (item in items) {
+                    val uri = when {
+                        item.uri != null -> item.uri
+                        item.localPath != null -> {
+                            val src = java.io.File(item.localPath)
+                            if (!src.exists()) continue
+                            val dst = java.io.File(shareDir, com.example.security.SecurityManager.sanitizeFileName(item.name))
+                            if (!dst.exists() || dst.length() != src.length()) {
+                                src.copyTo(dst, overwrite = true)
+                            }
+                            androidx.core.content.FileProvider.getUriForFile(
+                                appContext,
+                                "${appContext.packageName}.fileprovider",
+                                dst,
+                            )
+                        }
+                        else -> null
+                    }
+                    if (uri != null) uris.add(uri)
+                }
+                if (uris.isEmpty()) error("No readable APK files selected.")
+                val intent = if (uris.size == 1) {
+                    android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "application/vnd.android.package-archive"
+                        putExtra(android.content.Intent.EXTRA_STREAM, uris.first())
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "*/*"
+                        putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                val chooser = android.content.Intent.createChooser(intent, "Share APK(s)").apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                appContext.startActivity(chooser)
+            }.onFailure {
+                postMessage(it.message ?: "Could not open system share.")
+            }
+        }
     }
 
     fun openReceive() {
@@ -349,6 +445,54 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
                 existing + resolved.filterNot { (it.uri to it.name) in seen }
             }
             httpServer.updateSharedItems(_selectedItems.value)
+            refreshCompanionSuggestions()
+        }
+    }
+
+    fun addPickedObbUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val pkgHint = _companionSuggestions.value.firstOrNull()?.packageName
+            val resolved = fileBrowserManager.resolveItemsFromUris(uris, FileCategory.APPS).map { item ->
+                val isObb = item.name.endsWith(".obb", ignoreCase = true)
+                if (isObb && pkgHint != null) {
+                    item.copy(
+                        isObbFile = true,
+                        packageName = pkgHint,
+                        relativePath = "Android/obb/$pkgHint/${item.name}",
+                    )
+                } else {
+                    item.copy(isObbFile = isObb)
+                }
+            }
+            _selectedItems.update { existing ->
+                val seen = existing.map { it.uri to it.name }.toSet()
+                existing + resolved.filterNot { (it.uri to it.name) in seen }
+            }
+            httpServer.updateSharedItems(_selectedItems.value)
+            refreshCompanionSuggestions()
+            postMessage("Added ${resolved.size} OBB/companion file(s).")
+        }
+    }
+
+    fun addSuggestedItems(items: List<TransferItem>) {
+        if (items.isEmpty()) return
+        _selectedItems.update { existing ->
+            val seenPaths = existing.mapNotNull { it.localPath }.toSet()
+            val seenNames = existing.map { it.name.lowercase() }.toSet()
+            val toAdd = items.filterNot {
+                (it.localPath != null && it.localPath in seenPaths) || it.name.lowercase() in seenNames
+            }
+            existing + toAdd
+        }
+        httpServer.updateSharedItems(_selectedItems.value)
+        refreshCompanionSuggestions()
+        postMessage("Added ${items.size} companion file(s) to queue.")
+    }
+
+    private fun refreshCompanionSuggestions() {
+        viewModelScope.launch {
+            _companionSuggestions.value = apkManager.buildCompanionSuggestions(_selectedItems.value)
         }
     }
 
@@ -360,6 +504,7 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 _selectedItems.update { it + items }
                 httpServer.updateSharedItems(_selectedItems.value)
+                refreshCompanionSuggestions()
                 postMessage("Added ${items.size} file(s) from folder.")
             }
         }
@@ -375,15 +520,18 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
         }
         _selectedItems.value = updated
         httpServer.updateSharedItems(updated)
+        refreshCompanionSuggestions()
     }
 
     fun removeSelectedItem(itemId: String) {
         _selectedItems.update { it.filterNot { item -> item.id == itemId } }
         httpServer.updateSharedItems(_selectedItems.value)
+        refreshCompanionSuggestions()
     }
 
     fun clearSelectedItems() {
         _selectedItems.value = emptyList()
+        _companionSuggestions.value = emptyList()
         httpServer.updateSharedItems(emptyList())
     }
 
@@ -450,6 +598,62 @@ class ZyzoomViewModel(application: Application) : AndroidViewModel(application) 
 
     fun stopHttpHost() {
         httpServer.stop()
+    }
+
+    fun openShareAppSheet() {
+        _showShareAppSheet.value = true
+        if (_selfApkInfo.value == null && !_isPreparingSelfApk.value) {
+            viewModelScope.launch {
+                _isPreparingSelfApk.value = true
+                selfAppSharer.prepareSelfApk()
+                    .onSuccess { _selfApkInfo.value = it }
+                    .onFailure { postMessage(it.message ?: "Could not prepare Zyzoom Share APK.") }
+                _isPreparingSelfApk.value = false
+            }
+        }
+    }
+
+    fun closeShareAppSheet() {
+        if (_isHotspotSharingApp.value) {
+            stopHotspotAppShare()
+        }
+        _showShareAppSheet.value = false
+    }
+
+    fun startHotspotAppShare() {
+        val info = _selfApkInfo.value ?: run {
+            postMessage("APK is still preparing. Try again in a moment.")
+            return
+        }
+        _isHotspotSharingApp.value = true
+        hotspotManager.startLocalHotspot()
+        httpServer.updateSharedItems(listOf(selfAppSharer.toTransferItem(info)))
+        httpServer.start(
+            scope = viewModelScope,
+            port = NetworkUtils.DEFAULT_HTTP_PORT,
+            onUploaded = { refreshReceivedFiles() },
+        )
+    }
+
+    fun stopHotspotAppShare() {
+        _isHotspotSharingApp.value = false
+        hotspotManager.stopLocalHotspot()
+        httpServer.stop()
+        httpServer.updateSharedItems(_selectedItems.value)
+    }
+
+    fun shareAppViaBluetooth() {
+        val info = _selfApkInfo.value ?: return
+        selfAppSharer.shareViaBluetooth(info)
+            .onSuccess { postMessage(it) }
+            .onFailure { postMessage(it.message ?: "Could not open Bluetooth share.") }
+    }
+
+    fun shareAppViaQuickShare() {
+        val info = _selfApkInfo.value ?: return
+        selfAppSharer.shareViaQuickShare(info)
+            .onSuccess { postMessage(it) }
+            .onFailure { postMessage(it.message ?: "Could not open Quick Share.") }
     }
 
     fun refreshReceivedFiles() {

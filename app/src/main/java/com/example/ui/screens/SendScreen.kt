@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.R
+import com.example.apkmanager.ApkCompanionSuggestion
 import com.example.apkmanager.ApkManager
 import com.example.core.AppPackageBundle
 import com.example.core.ConnectionMethod
@@ -82,6 +83,7 @@ import com.example.core.PermissionHelper
 import com.example.core.SortOrder
 import com.example.core.TransferItem
 import com.example.ui.PairedTarget
+import com.example.ui.components.ApkCompanionSuggestionsSection
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.ZyzoomTopBar
 import com.example.wifi.WifiDirectState
@@ -93,6 +95,7 @@ fun SendScreen(
     selectedItems: List<TransferItem>,
     installedApps: List<AppPackageBundle>,
     appsLoading: Boolean,
+    companionSuggestions: List<ApkCompanionSuggestion>,
     activeCategory: FileCategory,
     sortOrder: SortOrder,
     searchQuery: String,
@@ -110,6 +113,8 @@ fun SendScreen(
     onSortChanged: (SortOrder) -> Unit,
     onSearchChanged: (String) -> Unit,
     onAddUris: (List<android.net.Uri>, FileCategory?) -> Unit,
+    onAddObbUris: (List<android.net.Uri>) -> Unit,
+    onAddSuggestedItems: (List<TransferItem>) -> Unit,
     onAddFolder: (android.net.Uri) -> Unit,
     onToggleApp: (AppPackageBundle) -> Unit,
     onRemoveItem: (String) -> Unit,
@@ -147,6 +152,12 @@ fun SendScreen(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
         uri?.let { onAddFolder(it) }
+    }
+
+    val obbPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        onAddObbUris(uris)
     }
 
     val nearbyPermLauncher = rememberLauncherForActivityResult(
@@ -500,6 +511,17 @@ fun SendScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Folder")
                     }
+                }
+            }
+
+            // Companion Split APK & OBB suggestions when an APK is selected
+            if (companionSuggestions.isNotEmpty()) {
+                item {
+                    ApkCompanionSuggestionsSection(
+                        suggestions = companionSuggestions,
+                        onAddSuggestedItems = onAddSuggestedItems,
+                        onPickObbManually = { obbPickerLauncher.launch(arrayOf("*/*")) },
+                    )
                 }
             }
 

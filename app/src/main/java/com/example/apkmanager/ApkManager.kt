@@ -18,7 +18,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.UUID
+
+data class ApkCompanionSuggestion(
+    val packageName: String,
+    val appName: String,
+    val sourceApkName: String,
+    val missingSplitItems: List<TransferItem>,
+    val obbItems: List<TransferItem>,
+    val obbAccessHintVisible: Boolean,
+) {
+    val allSuggestedItems: List<TransferItem>
+        get() = missingSplitItems + obbItems
+}
 
 /**
  * Discovers launcher-visible installed apps via scoped <queries>, gathers base + split APKs + OBB files,
@@ -255,4 +268,143 @@ class ApkManager(
                 runCatching { session?.close() }
             }
         }
+
+    /**
+     * Inspects any APK items currently in [selectedItems] (including APKs picked via SAF content URIs),
+     * detects their package names, and returns suggested companion Split APKs and OBB expansion files
+     * not already in the queue.
+     */
+    suspend fun buildCompanionSuggestions(selectedItems: List<TransferItem>): List<ApkCompanionSuggestion> =
+        withContext(Dispatchers.IO) {
+            val apkItems = selectedItems.filter {
+                it.name.endsWith(".apk", ignoreCase = true) ||
+                    it.mimeType == "application/vnd.android.package-archive"
+            }
+            if (apkItems.isEmpty()) return@withContext emptyList()
+
+            val existingNames = selectedItems.map { it.name.lowercase() }.toSet()
+            val existingPaths = selectedItems.mapNotNull { it.localPath }.toSet()
+            val seenPackages = HashSet<String>()
+            val suggestions = mutableListOf<ApkCompanionSuggestion>()
+
+            for (apk in apkItems) {
+                val (pkgName, appName) = resolveApkPackageInfo(apk) ?: continue
+                if (!seenPackages.add(pkgName)) continue
+
+                val obbFiles = obbManager.findObbFilesForPackage(pkgName)
+                val obbItems = obbFiles
+                    .filterNot { it.absolutePath in existingPaths || it.name.lowercase() in existingNames }
+                    .map { obb ->
+                        TransferItem(
+                            id = UUID.randomUUID().toString(),
+                            name = SecurityManager.sanitizeFileName(obb.name),
+                            relativePath = "Android/obb/$pkgName/${SecurityManager.sanitizeFileName(obb.name)}",
+                            sizeBytes = obb.length(),
+                            mimeType = "application/octet-stream",
+                            localPath = obb.absolutePath,
+                            category = FileCategory.APPS,
+                            lastModifiedMs = obb.lastModified(),
+                            packageName = pkgName,
+                            isObbFile = true,
+                            groupDisplayName = appName,
+                        )
+                    }
+
+                val missingSplits = findMissingSplitApks(pkgName, appName, existingPaths, existingNames)
+                val showObbHint = obbItems.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+                if (missingSplits.isNotEmpty() || obbItems.isNotEmpty() || showObbHint) {
+                    suggestions += ApkCompanionSuggestion(
+                        packageName = pkgName,
+                        appName = appName,
+                        sourceApkName = apk.name,
+                        missingSplitItems = missingSplits,
+                        obbItems = obbItems,
+                        obbAccessHintVisible = showObbHint,
+                    )
+                }
+            }
+            suggestions
+        }
+
+    private fun resolveApkPackageInfo(item: TransferItem): Pair<String, String>? {
+        if (!item.packageName.isNullOrBlank()) {
+            return item.packageName to (item.groupDisplayName ?: item.name.removeSuffix(".apk"))
+        }
+        val localPath = item.localPath
+        if (localPath != null && File(localPath).exists()) {
+            return parseArchiveFile(File(localPath), item.name)
+        }
+        val uri = item.uri ?: return null
+        val inspectDir = File(appContext.cacheDir, "apk_inspect").apply { mkdirs() }
+        val tempApk = File(inspectDir, "tmp_${System.nanoTime()}.apk")
+        return try {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempApk).use { out ->
+                    input.copyTo(out, bufferSize = 64 * 1024)
+                }
+            } ?: return null
+            parseArchiveFile(tempApk, item.name)
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { tempApk.delete() }
+        }
+    }
+
+    private fun parseArchiveFile(file: File, fallbackName: String): Pair<String, String>? {
+        return runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(file.absolutePath, 0)
+            } ?: return null
+            val appInfo = info.applicationInfo?.apply {
+                sourceDir = file.absolutePath
+                publicSourceDir = file.absolutePath
+            }
+            val label = appInfo?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
+                ?: fallbackName.removeSuffix(".apk")
+            info.packageName to label
+        }.getOrNull()
+    }
+
+    private fun findMissingSplitApks(
+        packageName: String,
+        appName: String,
+        existingPaths: Set<String>,
+        existingNames: Set<String>,
+    ): List<TransferItem> {
+        return runCatching {
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
+            val splits = appInfo.splitSourceDirs?.toList().orEmpty()
+            val folderRoot = "Apps/${SecurityManager.sanitizeFileName(appName)}_$packageName"
+            splits.mapNotNull { path ->
+                val f = File(path)
+                if (!f.exists() || f.absolutePath in existingPaths || f.name.lowercase() in existingNames) {
+                    null
+                } else {
+                    TransferItem(
+                        id = UUID.randomUUID().toString(),
+                        name = SecurityManager.sanitizeFileName(f.name),
+                        relativePath = "$folderRoot/${SecurityManager.sanitizeFileName(f.name)}",
+                        sizeBytes = f.length(),
+                        mimeType = "application/vnd.android.package-archive",
+                        localPath = f.absolutePath,
+                        category = FileCategory.APPS,
+                        lastModifiedMs = f.lastModified(),
+                        packageName = packageName,
+                        isSplitApkComponent = true,
+                        groupDisplayName = appName,
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 }

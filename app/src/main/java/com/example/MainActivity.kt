@@ -25,9 +25,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.apkmanager.PackageInstallResultReceiver
 import com.example.core.AppScreen
 import com.example.ui.ZyzoomViewModel
+import com.example.ui.components.ShareAppBottomSheet
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HttpHostScreen
 import com.example.ui.screens.ReceiveScreen
+import com.example.ui.screens.SendApkScreen
 import com.example.ui.screens.SendScreen
 import com.example.ui.screens.TransferScreen
 import com.example.ui.theme.ZyzoomShareTheme
@@ -62,6 +64,11 @@ class MainActivity : ComponentActivity() {
                 val statusToast by vm.statusToast.collectAsStateWithLifecycle()
                 val installEvent by vm.installEvent.collectAsStateWithLifecycle()
                 val pendingObbBundle by vm.pendingObbRestoreBundle.collectAsStateWithLifecycle()
+                val showShareAppSheet by vm.showShareAppSheet.collectAsStateWithLifecycle()
+                val selfApkInfo by vm.selfApkInfo.collectAsStateWithLifecycle()
+                val isPreparingSelfApk by vm.isPreparingSelfApk.collectAsStateWithLifecycle()
+                val isHotspotSharingApp by vm.isHotspotSharingApp.collectAsStateWithLifecycle()
+                val companionSuggestions by vm.companionSuggestions.collectAsStateWithLifecycle()
 
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -116,8 +123,24 @@ class MainActivity : ComponentActivity() {
                                     deviceName = deviceName,
                                     capabilities = capabilities,
                                     onSendClick = { vm.openSend() },
+                                    onSendApkClick = { vm.openSendApk() },
                                     onReceiveClick = { vm.openReceive() },
                                     onHttpHostClick = { vm.openHttpHost() },
+                                    onShareAppClick = { vm.openShareAppSheet() },
+                                )
+                                AppScreen.SEND_APK -> SendApkScreen(
+                                    installedApps = installedApps,
+                                    appsLoading = appsLoading,
+                                    selectedItems = selectedItems,
+                                    companionSuggestions = companionSuggestions,
+                                    apkManager = vm.apkManager,
+                                    onBack = { vm.navigateHome() },
+                                    onRefreshApps = { vm.loadInstalledApps() },
+                                    onToggleApp = { vm.toggleInstalledApp(it) },
+                                    onAddObbUris = { vm.addPickedObbUris(it) },
+                                    onAddSuggestedItems = { vm.addSuggestedItems(it) },
+                                    onShareSelectedDirect = { vm.shareSelectedApksViaSystem() },
+                                    onContinueToSend = { vm.openSend() },
                                 )
                                 AppScreen.SEND -> SendScreen(
                                     discoveredDevices = discoveredDevices,
@@ -125,6 +148,7 @@ class MainActivity : ComponentActivity() {
                                     selectedItems = selectedItems,
                                     installedApps = installedApps,
                                     appsLoading = appsLoading,
+                                    companionSuggestions = companionSuggestions,
                                     activeCategory = activeCategory,
                                     sortOrder = sortOrder,
                                     searchQuery = searchQuery,
@@ -142,6 +166,8 @@ class MainActivity : ComponentActivity() {
                                     onSortChanged = { vm.setSortOrder(it) },
                                     onSearchChanged = { vm.setSearchQuery(it) },
                                     onAddUris = { uris, cat -> vm.addPickedUris(uris, cat) },
+                                    onAddObbUris = { uris -> vm.addPickedObbUris(uris) },
+                                    onAddSuggestedItems = { items -> vm.addSuggestedItems(items) },
                                     onAddFolder = { vm.addPickedFolder(it) },
                                     onToggleApp = { vm.toggleInstalledApp(it) },
                                     onRemoveItem = { vm.removeSelectedItem(it) },
@@ -168,10 +194,13 @@ class MainActivity : ComponentActivity() {
                                 AppScreen.HTTP_HOST -> HttpHostScreen(
                                     status = httpStatus,
                                     sharedItems = selectedItems,
+                                    companionSuggestions = companionSuggestions,
                                     onBack = { vm.navigateHome() },
                                     onStartServer = { vm.startHttpHost() },
                                     onStopServer = { vm.stopHttpHost() },
                                     onAddFiles = { vm.addPickedUris(it) },
+                                    onAddObbFiles = { vm.addPickedObbUris(it) },
+                                    onAddSuggestedItems = { vm.addSuggestedItems(it) },
                                     onAddFolder = { vm.addPickedFolder(it) },
                                     onRemoveItem = { vm.removeSelectedItem(it) },
                                     onCopiedMessage = { vm.postMessage(it) },
@@ -187,6 +216,22 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                    }
+
+                    if (showShareAppSheet) {
+                        ShareAppBottomSheet(
+                            selfApkInfo = selfApkInfo,
+                            isPreparing = isPreparingSelfApk,
+                            isHotspotSharing = isHotspotSharingApp,
+                            hotspotState = hotspotState,
+                            httpStatus = httpStatus,
+                            onDismiss = { vm.closeShareAppSheet() },
+                            onStartHotspotShare = { vm.startHotspotAppShare() },
+                            onStopHotspotShare = { vm.stopHotspotAppShare() },
+                            onBluetoothShare = { vm.shareAppViaBluetooth() },
+                            onQuickShare = { vm.shareAppViaQuickShare() },
+                            onCopiedMessage = { vm.postMessage(it) },
+                        )
                     }
                 }
             }

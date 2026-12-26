@@ -49,9 +49,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.apkmanager.ApkCompanionSuggestion
 import com.example.core.FormatUtils
 import com.example.core.TransferItem
 import com.example.httpserver.HttpHostStatus
+import com.example.ui.components.ApkCompanionSuggestionsSection
 import com.example.ui.components.QrCodeCard
 import com.example.ui.components.ZyzoomTopBar
 
@@ -59,10 +61,13 @@ import com.example.ui.components.ZyzoomTopBar
 fun HttpHostScreen(
     status: HttpHostStatus,
     sharedItems: List<TransferItem>,
+    companionSuggestions: List<ApkCompanionSuggestion>,
     onBack: () -> Unit,
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
     onAddFiles: (List<Uri>) -> Unit,
+    onAddObbFiles: (List<Uri>) -> Unit,
+    onAddSuggestedItems: (List<TransferItem>) -> Unit,
     onAddFolder: (Uri) -> Unit,
     onRemoveItem: (String) -> Unit,
     onCopiedMessage: (String) -> Unit,
@@ -73,6 +78,10 @@ fun HttpHostScreen(
     val filesPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> onAddFiles(uris) }
+
+    val obbPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> onAddObbFiles(uris) }
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -248,6 +257,16 @@ fun HttpHostScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Share Folder")
                     }
+                }
+            }
+
+            if (companionSuggestions.isNotEmpty()) {
+                item {
+                    ApkCompanionSuggestionsSection(
+                        suggestions = companionSuggestions,
+                        onAddSuggestedItems = onAddSuggestedItems,
+                        onPickObbManually = { obbPicker.launch(arrayOf("*/*")) },
+                    )
                 }
             }
 
